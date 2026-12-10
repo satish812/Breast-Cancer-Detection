@@ -27,8 +27,8 @@ Key Features:
 ### 🔗 [BreakHis Breast Cancer Histopathological Dataset](https://www.kaggle.com/datasets/waseemalastal/breakhis-breast-cancer-histopathological-dataset)
 
 - **Type**: Binary Classification (Benign vs. Malignant)
-- **Magnification**: 40X,100X,200X,400X (224×224 RGB images)
-- **Source**: W. Al-Dhabyani et al., 2019
+- **Magnification**: trained on the 400X images (resized to 224×224 RGB)
+- **Source**: BreakHis, Spanhol et al., 2016
 - **Data Split**: 80% Training, 20% Validation
 - **Class Balancing**: Automatic class weights to handle imbalance
 
@@ -45,7 +45,7 @@ Key Features:
 ### 🧠 Transfer Learning with VGG16
 - **Base Model**: VGG16 (pre-trained on ImageNet, **frozen layers**)
 - **Custom Head**:
-  - Global Average Pooling
+  - Flatten
   - Dense (512) → ReLU
   - BatchNorm + Dropout (0.5)
   - Dense (256) → ReLU
@@ -59,7 +59,7 @@ Key Features:
 | Learning Rate    | 1e-4                      |
 | Loss             | Binary Crossentropy       |
 | Epochs           | 50                        |
-| Callbacks        | EarlyStopping, ReduceLROnPlateau, ModelCheckpoint |
+| Callbacks        | EarlyStopping, ReduceLROnPlateau |
 | Metrics          | Accuracy, Precision, Recall, F1-score, ROC-AUC, PR-AUC |
 
 ---
@@ -69,23 +69,19 @@ Key Features:
 | Metric             | Score       |
 |--------------------|-------------|
 | **ROC AUC**        | 0.54        |
-| **PR AUC**         | 0.89      |
-| **Class Balance**  | Weighted    |
+| **PR AUC**         | 0.69        |
+| **Class weights**  | Balanced    |
 
-> 📌 **Note**: PR AUC > ROC AUC suggests better performance on imbalanced data. Room for improvement via fine-tuning or ensemble methods.
+**These results are weak, and close to guessing.** A ROC AUC of 0.50 is random. About 69% of the validation images are malignant, so a random model would also score a PR AUC of about 0.69.
 
-### Key Insights
-✅ **Strengths**:
-- Good precision-recall performance (PR AUC = 0.89)
-- Effective use of transfer learning
-- Visual explainability via Grad-CAM
-- Robust evaluation pipeline
+### Known issues
 
-🔧 **Areas for Improvement**:
-- Low ROC AUC indicates need for better feature discrimination
-- Try ResNet, DenseNet, or EfficientNet
-- Fine-tune deeper layers of VGG16
-- Explore advanced augmentation (CutMix, MixUp)
+- Images are scaled by 1/255 instead of using VGG16's own `preprocess_input`.
+- The train/validation split follows file order. It should be split by patient.
+- The GUI loads images as BGR, while training uses RGB.
+- All VGG16 layers are frozen. Fine-tuning the last block may help.
+
+This is a learning project. It is not a medical tool and must not be used for diagnosis.
 
 ---
 
@@ -111,14 +107,14 @@ Key Features:
 ### 📉 ROC Curve
 ![ROC Curve](roc_curve.png)
 
-> ROC AUC = 0.54 — Indicates baseline discrimination ability.
+> ROC AUC = 0.54, only slightly better than guessing.
 
 ---
 
 ### 📐 Precision-Recall Curve
 ![Precision-Recall Curve](precision_recall_curve.png)
 
-> PR AUC = 0.69 — Stronger indicator of performance on imbalanced data.
+> PR AUC = 0.69, about the same as the share of malignant images.
 
 ---
 
@@ -126,8 +122,14 @@ Key Features:
 
 ### 1. Clone the Repository
 ```bash
-git clone https://github.com/yourusername/breast-cancer-classification.git
-cd breast-cancer-classification
+git clone https://github.com/satish812/Breast-Cancer-Detection.git
+cd Breast-Cancer-Detection
+```
+
+### 2. Install the Packages
+```bash
+pip install tensorflow opencv-python scikit-learn matplotlib seaborn pillow
+```
 
 ### 3. Download Dataset
 1. Visit: [BreakHis Dataset on Kaggle](https://www.kaggle.com/datasets/waseemalastal/breakhis-breast-cancer-histopathological-dataset)
@@ -187,7 +189,7 @@ breast-cancer-classification/
 - **Transfer Learning**: VGG16-based model with custom classifier
 - **Data Augmentation**: Rotation, flip, zoom, shift
 - **Class Balancing**: Automatic weight adjustment
-- **Advanced Callbacks**: Early stopping, LR reduction, best model saving
+- **Advanced Callbacks**: Early stopping, LR reduction, restoring the best weights
 
 ### 👁️ Visualization & Analysis
 - **Grad-CAM**: Visualize model attention on tissue regions
@@ -259,27 +261,13 @@ This project demonstrates a complete deep learning pipeline for **medical image 
 - Transfer learning
 - Model interpretability (Grad-CAM)
 - User-friendly GUI
-- Rigorous evaluation
+- Evaluation with ROC, PR and misclassified samples
 
-It serves as a strong foundation for **medical AI research** and is suitable for **educational and research purposes**.
-
----
-
-## 📬 Contact & License
-
-**Author**: satish varma 
-**Institution**: Srkr Engineering College – B.Tech in CSBS  
-**Email**: satishvarmaoleti09@.com  
-**GitHub**: @satish811  https://github.com/satish811
-
-
+It is a student project for learning purposes.
 
 ---
 
-⭐ **If you found this project helpful, please give it a star on GitHub!**
-```
+## 📬 Contact
 
----
-
-
-Best of luck  🎓🚀
+**Author**: Oleti Satish Varma, with three teammates (SRKR Engineering College, B.Tech CSBS)
+**GitHub**: [@satish812](https://github.com/satish812)
