@@ -1,0 +1,6 @@
+keras>=3.5
+torch
+numpy
+pillow
+scikit-learn
+matplotlib

@@ -1,299 +1,176 @@
+"""Breast cancer image classifier on BreakHis (400X), tested only on patients it has never seen.
+
+Fixes compared with the first version:
+  1. split by patient, so photos of one patient are never in both training and testing
+  2. images are prepared with VGG16's own preprocess_input
+  3. the last convolution block of VGG16 is fine-tuned, not only the new layers on top
+  4. small head (global average pooling) instead of 13 million extra weights
+  5. Adam with a sensible learning rate
+  6. the edge of the feature map is cut off, so the model must look at tissue and not at the image border
+
+Every image is tested exactly once, by a model that did not see its patient (5-fold cross-validation).
+Run:  python train.py --data path/to/classificacao_binaria/400X
+"""
+import argparse
+import gc
+import json
 import os
+import re
+from pathlib import Path
+
 import numpy as np
-import tensorflow as tf
-import matplotlib.pyplot as plt
-import cv2
-from sklearn.utils.class_weight import compute_class_weight
-from tensorflow.keras.preprocessing.image import ImageDataGenerator
-from tensorflow.keras.applications import VGG16
-from tensorflow.keras.models import Model, load_model
-from tensorflow.keras.layers import Dense, Flatten, Dropout, BatchNormalization
-from tensorflow.keras.optimizers import Adam
-from tensorflow.keras.callbacks import EarlyStopping, ReduceLROnPlateau
-from sklearn.metrics import classification_report, confusion_matrix
-import seaborn as sns
-import matplotlib.cm as cm
+from PIL import Image
+from sklearn.metrics import accuracy_score, average_precision_score, balanced_accuracy_score, confusion_matrix, precision_recall_curve, roc_auc_score, roc_curve
+from sklearn.model_selection import StratifiedGroupKFold
 
-# Set dataset path
-dataset_path = "dataset_cancer_v1/classificacao_binaria/400X"
-img_size = 224
-batch_size = 32
-epochs = 50 # Increased epochs with early stopping
+os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
+import keras
+from keras import layers
+from keras.applications import VGG16
+from keras.applications.vgg16 import preprocess_input
 
-# Enhanced data augmentation
-train_datagen = ImageDataGenerator(
-    rescale=1./255,
-    validation_split=0.2,
-    rotation_range=20,
-    width_shift_range=0.2,
-    height_shift_range=0.2,
-    shear_range=0.2,
-    zoom_range=0.2,
-    horizontal_flip=True,
-    fill_mode='nearest'
-)
-
-val_datagen = ImageDataGenerator(rescale=1./255, validation_split=0.2)
-
-train_gen = train_datagen.flow_from_directory(
-    dataset_path,
-    target_size=(img_size, img_size),
-    batch_size=batch_size,
-    class_mode="binary",
-    subset="training",
-    shuffle=True
-)
-# Automatically compute class weights based on training data
-class_weights = compute_class_weight(
-    class_weight='balanced',
-    classes=np.unique(train_gen.classes),
-    y=train_gen.classes
-)
-class_weight = dict(enumerate(class_weights))
-print("Class weights:", class_weight)
-
-val_gen = val_datagen.flow_from_directory(
-    dataset_path,
-    target_size=(img_size, img_size),
-    batch_size=batch_size,
-    class_mode="binary",
-    subset="validation",
-    shuffle=False
-)
-
-# Build enhanced CNN Model using Transfer Learning
-base_model = VGG16(weights="imagenet", include_top=False, input_shape=(img_size, img_size, 3))
-for layer in base_model.layers:
-    layer.trainable = False  
+SIZE, SEED, CLASSES = 224, 42, ["benign", "malignant"]
 
 
-x = Flatten()(base_model.output)
-x = Dense(512, activation="relu")(x)
-x = BatchNormalization()(x)
-x = Dropout(0.5)(x)
-x = Dense(256, activation="relu")(x)
-x = BatchNormalization()(x)
-x = Dropout(0.3)(x)
-output = Dense(1, activation="sigmoid")(x)
-
-model = Model(inputs=base_model.input, outputs=output)
-
-# Custom metrics
-def f1_score(y_true, y_pred):
-    y_pred = tf.round(y_pred)
-    tp = tf.reduce_sum(tf.cast(y_true * y_pred, 'float'), axis=0)
-    fp = tf.reduce_sum(tf.cast((1-y_true) * y_pred, 'float'), axis=0)
-    fn = tf.reduce_sum(tf.cast(y_true * (1-y_pred), 'float'), axis=0)
-    
-    precision = tp / (tp + fp + tf.keras.backend.epsilon())
-    recall = tp / (tp + fn + tf.keras.backend.epsilon())
-    
-    f1 = 2*precision*recall / (precision+recall+tf.keras.backend.epsilon())
-    return tf.reduce_mean(f1)
-
-# Compile with additional metrics
-from tensorflow.keras.optimizers import SGD
-
-optimizer = SGD(learning_rate=1e-4, momentum=0.9)
-
-model.compile(
-    optimizer=optimizer,
-    loss="binary_crossentropy",
-    metrics=["accuracy", tf.keras.metrics.Precision(), tf.keras.metrics.Recall(), f1_score]
-)
-
-# Callbacks
-early_stop = EarlyStopping(monitor='val_loss', patience=5, restore_best_weights=True)
-reduce_lr = ReduceLROnPlateau(monitor='val_loss', factor=0.2, patience=3, min_lr=1e-7)
-
-# Train the model
-history = model.fit(
-    train_gen,
-    validation_data=val_gen,
-    epochs=epochs,
-    callbacks=[early_stop, reduce_lr],
-    class_weight=class_weight
-)
-
-# Save the trained model
-model.save("enhanced_breast_cancer_model.h5")
-print("✅ Enhanced model saved as enhanced_breast_cancer_model.h5")
-
-# Evaluate on validation set
-val_gen.reset()
-y_pred = model.predict(val_gen)
-y_pred_classes = (y_pred > 0.5).astype("int32")
-y_true = val_gen.classes
-
-y_pred_probs = y_pred.flatten()
-import os
-import random
-import matplotlib.pyplot as plt
-import seaborn as sns
-import numpy as np
-import cv2
-from sklearn.metrics import (
-    precision_recall_curve,
-    roc_curve,
-    roc_auc_score,
-    auc,
-    confusion_matrix,
-)
-
-# Create output directory
-os.makedirs("output_plots", exist_ok=True)
-
-# --- 1. Precision-Recall Curve ---
-precision, recall, _ = precision_recall_curve(y_true, y_pred_probs)
-pr_auc = auc(recall, precision)
-
-plt.figure(figsize=(6, 6))
-plt.plot(recall, precision, label=f"PR AUC = {pr_auc:.2f}", color='darkorange')
-plt.xlabel("Recall")
-plt.ylabel("Precision")
-plt.title("Precision-Recall Curve")
-plt.legend()
-plt.grid()
-plt.tight_layout()
-plt.savefig("output_plots/precision_recall_curve.png", dpi=300)
-plt.show()
-
-# --- 2. ROC Curve ---
-fpr, tpr, _ = roc_curve(y_true, y_pred_probs)
-roc_auc = roc_auc_score(y_true, y_pred_probs)
-
-plt.figure(figsize=(6, 6))
-plt.plot(fpr, tpr, label=f"ROC AUC = {roc_auc:.2f}", color='blue')
-plt.plot([0, 1], [0, 1], 'k--')
-plt.xlabel("False Positive Rate")
-plt.ylabel("True Positive Rate")
-plt.title("ROC Curve")
-plt.legend()
-plt.grid()
-plt.tight_layout()
-plt.savefig("output_plots/roc_curve.png", dpi=300)
-plt.show()
-
-# --- 3. Probability Distribution ---
-plt.figure(figsize=(8, 4))
-sns.histplot(y_pred_probs[y_true == 0], bins=25, color='blue', label='Benign', kde=True)
-sns.histplot(y_pred_probs[y_true == 1], bins=25, color='red', label='Malignant', kde=True)
-plt.title("Predicted Probability Distributions")
-plt.xlabel("Predicted Probability")
-plt.ylabel("Frequency")
-plt.legend()
-plt.tight_layout()
-plt.savefig("output_plots/probability_distribution.png", dpi=300)
-plt.show()
-
-# --- 4. Misclassified Image Viewer ---
-file_paths = val_gen.filepaths
-misclassified_indices = np.where(y_true != y_pred_classes)[0]
-sample_indices = random.sample(list(misclassified_indices), min(5, len(misclassified_indices)))
-
-plt.figure(figsize=(15, 6))
-for i, idx in enumerate(sample_indices):
-    img = cv2.imread(file_paths[idx])
-    img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-    true_label = "Benign" if y_true[idx] == 0 else "Malignant"
-    pred_label = "Benign" if y_pred_classes[idx] == 0 else "Malignant"
-    
-    plt.subplot(1, len(sample_indices), i + 1)
-    plt.imshow(img)
-    plt.title(f"True: {true_label}\nPred: {pred_label}", fontsize=10)
-    plt.axis('off')
-
-plt.suptitle("Misclassified Samples", fontsize=16)
-plt.tight_layout()
-plt.savefig("output_plots/misclassified_samples.png", dpi=300)
-plt.show()
+def patient_of(name):
+    """SOB_B_A-14-22549AB-400-001.png -> 14-22549AB"""
+    return re.match(r"SOB_[BM]_[A-Z]+-(\d+-\w+)-\d+-", name).group(1)
 
 
-# Classification report
-print("\n📊 Classification Report:")
-print(classification_report(y_true, y_pred_classes, target_names=["Benign", "Malignant"]))
+def load(folder):
+    x, y, who = [], [], []
+    for label, name in enumerate(CLASSES):
+        for f in sorted((Path(folder) / name).glob("*.png")):
+            x.append(np.asarray(Image.open(f).convert("RGB").resize((SIZE, SIZE), Image.BILINEAR), dtype=np.uint8))
+            y.append(label)
+            who.append(patient_of(f.name))
+    return np.stack(x), np.array(y), np.array(who)
 
-# Confusion matrix
-cm = confusion_matrix(y_true, y_pred_classes)
-plt.figure(figsize=(6, 6))
-sns.heatmap(cm, annot=True, fmt='d', cmap='Blues', 
-            xticklabels=["Benign", "Malignant"], 
-            yticklabels=["Benign", "Malignant"])
-plt.title('Confusion Matrix')
-plt.ylabel('True Label')
-plt.xlabel('Predicted Label')
-plt.show()
 
-# Plot training history
-plt.figure(figsize=(12, 5))
-plt.subplot(1, 2, 1)
-plt.plot(history.history['accuracy'], label='Train Accuracy')
-plt.plot(history.history['val_accuracy'], label='Val Accuracy')
-plt.title('Accuracy')
-plt.legend()
+class Batches(keras.utils.PyDataset):
+    """Training batches. Tissue has no up or down, so flips and quarter turns are safe; stain colour varies, so colour is jittered."""
 
-plt.subplot(1, 2, 2)
-plt.plot(history.history['loss'], label='Train Loss')
-plt.plot(history.history['val_loss'], label='Val Loss')
-plt.title('Loss')
-plt.legend()
-plt.show()
+    def __init__(self, x, y, rows, size=16, seed=SEED):
+        super().__init__()
+        self.x, self.y, self.rows, self.size, self.rng = x, y, rows, size, np.random.default_rng(seed)
+        self.order = self.rng.permutation(rows)
 
-# Grad-CAM function (enhanced with prediction confidence)
-def grad_cam(model, image_path, last_conv_layer_name="block5_conv3"):
-    img_array = load_image(image_path)
-    
-    # Get prediction confidence
-    pred = model.predict(img_array)[0][0]
-    class_index = int(pred > 0.5)
-    confidence = pred if class_index == 1 else 1 - pred
-    
-    grad_model = Model(
-        [model.inputs], [model.get_layer(last_conv_layer_name).output, model.output]
-    )
-    
-    with tf.GradientTape() as tape:
-        conv_outputs, predictions = grad_model(img_array)
-        loss = predictions[:, class_index]
-    
-    grads = tape.gradient(loss, conv_outputs)
-    pooled_grads = tf.reduce_mean(grads, axis=(0, 1, 2))
-    heatmap = tf.reduce_mean(tf.multiply(pooled_grads, conv_outputs), axis=-1).numpy()[0]
-    
-    heatmap = np.maximum(heatmap, 0)
-    heatmap /= np.max(heatmap)
-    
-    # Superimpose heatmap
-    img = cv2.imread(image_path)
-    img = cv2.resize(img, (img_size, img_size))
-    heatmap = cv2.resize(heatmap, (img.shape[1], img.shape[0]))
-    heatmap = np.uint8(255 * heatmap)
-    heatmap = cv2.applyColorMap(heatmap, cv2.COLORMAP_JET)
-    
-    superimposed_img = cv2.addWeighted(img, 0.6, heatmap, 0.4, 0)
-    
-    plt.figure(figsize=(10, 5))
-    plt.subplot(1, 2, 1)
-    plt.imshow(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
-    plt.title(f"Original Image\nPrediction: {'Malignant' if class_index else 'Benign'} ({confidence:.2%})")
-    plt.axis("off")
-    
-    plt.subplot(1, 2, 2)
-    plt.imshow(cv2.cvtColor(superimposed_img, cv2.COLOR_BGR2RGB))
-    plt.title("Grad-CAM Heatmap")
-    plt.axis("off")
-    
-    plt.show()
-    
-    # Text explanation
-    print("\n🔍 **Grad-CAM Explanation:**")
-    print(f"Prediction confidence: {confidence:.2%}")
-    if class_index == 1:
-        print("🔥 The highlighted red regions correspond to features the model considers most indicative of malignancy.")
-    else:
-        print("✅ The blue regions indicate areas the model used to determine this is benign tissue.")
-    print("The heatmap shows where the model 'looked' to make its decision.")
+    def __len__(self):
+        return int(np.ceil(len(self.rows) / self.size))
 
-# Test Grad-CAM on a sample image
-sample_image_path = "dataset_cancer_v1/classificacao_binaria/100X/benign/SOB_B_A-14-22549AB-40-001.png"
-grad_cam(model, sample_image_path)
+    def __getitem__(self, i):
+        ids = self.order[i * self.size:(i + 1) * self.size]
+        out = np.empty((len(ids), SIZE, SIZE, 3), dtype="float32")
+        for j, k in enumerate(ids):
+            im = np.rot90(self.x[k], self.rng.integers(4))
+            if self.rng.random() < 0.5:
+                im = im[:, ::-1]
+            gain, shift = self.rng.uniform(0.9, 1.1, 3).astype("float32"), np.float32(self.rng.uniform(-12, 12))
+            out[j] = np.clip(im * gain + shift, 0, 255)
+        return preprocess_input(out), self.y[ids].astype("float32")
+
+    def on_epoch_end(self):
+        self.order = self.rng.permutation(self.rows)
+
+
+def build():
+    base = VGG16(weights="imagenet", include_top=False, input_shape=(SIZE, SIZE, 3))
+    for layer in base.layers:
+        layer.trainable = layer.name.startswith("block5")
+    # VGG16 pads every image with zeros. Left alone, the model learned to read that empty border instead of the tissue:
+    # half of the Grad-CAM heat sat on the top edge, even with the photo upside down. So the border cells are cut off.
+    x = layers.Cropping2D(2)(base.get_layer("block5_conv3").output)
+    x = layers.GlobalAveragePooling2D()(x)
+    x = layers.Dropout(0.5)(x)
+    x = layers.Dense(128, activation="relu")(x)
+    x = layers.Dropout(0.5)(x)
+    return keras.Model(base.input, layers.Dense(1, activation="sigmoid")(x))
+
+
+def predict(model, x, rows):
+    """Average over each image and its mirror image, in small batches to save memory."""
+    out = []
+    for i in range(0, len(rows), 16):
+        b = x[rows[i:i + 16]]
+        a = [np.asarray(keras.ops.convert_to_numpy(model(preprocess_input(v.astype("float32")), training=False))).ravel() for v in (b, b[:, :, ::-1])]
+        out.append((a[0] + a[1]) / 2)
+    return np.concatenate(out)
+
+
+def fit(x, y, rows, epochs, seed):
+    keras.utils.set_random_seed(seed)
+    model = build()
+    steps = int(np.ceil(len(rows) / 16))
+    rate = keras.optimizers.schedules.CosineDecay(5e-5, steps * epochs)
+    model.compile(optimizer=keras.optimizers.Adam(rate), loss="binary_crossentropy")
+    weight = len(rows) / (2 * np.bincount(y[rows]))
+    model.fit(Batches(x, y, rows, seed=seed), epochs=epochs, class_weight={0: weight[0], 1: weight[1]}, verbose=0)
+    return model
+
+
+def scores(y, p, who):
+    ids = np.unique(who)
+    py, pp = np.array([y[who == i][0] for i in ids]), np.array([p[who == i].mean() for i in ids])
+    tn, fp, fn, tp = confusion_matrix(y, p > 0.5).ravel()
+    return {
+        "images": len(y), "patients": len(ids),
+        "roc_auc": roc_auc_score(y, p), "pr_auc": average_precision_score(y, p),
+        "accuracy": accuracy_score(y, p > 0.5), "balanced_accuracy": balanced_accuracy_score(y, p > 0.5),
+        "malignant_found": tp / (tp + fn), "benign_right": tn / (tn + fp),
+        "always_malignant_accuracy": float(np.mean(y)),
+        "patient_roc_auc": roc_auc_score(py, pp), "patient_accuracy": accuracy_score(py, pp > 0.5),
+        "confusion": [[int(tn), int(fp)], [int(fn), int(tp)]],
+    }
+
+
+def plots(y, p, out):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    blue, red = "#2B5BFF", "#FF4F1F"
+    fig, ax = plt.subplots(figsize=(6, 6)); f, t, _ = roc_curve(y, p)
+    ax.plot(f, t, color=blue, lw=2.5, label=f"ROC AUC = {roc_auc_score(y, p):.2f}"); ax.plot([0, 1], [0, 1], "k--", label="guessing = 0.50")
+    ax.set(xlabel="False positive rate", ylabel="True positive rate", title="ROC curve, unseen patients"); ax.legend(); fig.tight_layout(); fig.savefig(out / "roc_curve.png", dpi=160)
+    fig, ax = plt.subplots(figsize=(6, 6)); a, b, _ = precision_recall_curve(y, p)
+    ax.plot(b, a, color=red, lw=2.5, label=f"PR AUC = {average_precision_score(y, p):.2f}"); ax.axhline(y.mean(), color="k", ls="--", label=f"guessing = {y.mean():.2f}")
+    ax.set(xlabel="Recall", ylabel="Precision", ylim=(0, 1.02), title="Precision and recall, unseen patients"); ax.legend(); fig.tight_layout(); fig.savefig(out / "precision_recall_curve.png", dpi=160)
+    fig, ax = plt.subplots(figsize=(8, 4)); bins = np.linspace(0, 1, 26)
+    ax.hist(p[y == 0], bins, color=blue, alpha=.6, label="Benign"); ax.hist(p[y == 1], bins, color=red, alpha=.6, label="Malignant")
+    ax.set(xlabel="Predicted probability of malignant", ylabel="Images", title="Predictions, unseen patients"); ax.legend(); fig.tight_layout(); fig.savefig(out / "probability_distribution.png", dpi=160)
+
+
+def main():
+    a = argparse.ArgumentParser()
+    a.add_argument("--data", default="dataset_cancer_v1/classificacao_binaria/400X")
+    a.add_argument("--epochs", type=int, default=12)
+    a.add_argument("--folds", type=int, default=5)
+    a.add_argument("--out", default=".")
+    a.add_argument("--save-folds", action="store_true", help="keep the model of every fold")
+    a.add_argument("--save-model", action="store_true", help="also train on every image and save the model for the app")
+    o = a.parse_args()
+    out = Path(o.out); out.mkdir(exist_ok=True)
+    x, y, who = load(o.data)
+    print(len(y), "images,", len(np.unique(who)), "patients", flush=True)
+    p, per_fold = np.zeros(len(y)), []
+    for k, (tr, te) in enumerate(StratifiedGroupKFold(o.folds, shuffle=True, random_state=SEED).split(x, y, who)):
+        assert not set(who[tr]) & set(who[te])  # no patient on both sides
+        model = fit(x, y, tr, o.epochs, SEED + k)
+        p[te] = predict(model, x, te)
+        per_fold.append(roc_auc_score(y[te], p[te]))
+        print(f"fold {k + 1}: {len(np.unique(who[te]))} unseen patients, ROC AUC {per_fold[-1]:.3f}", flush=True)
+        if o.save_folds:
+            model.save(out / f"fold{k + 1}.keras")
+        del model
+        keras.backend.clear_session()
+        gc.collect()
+    r = scores(y, p, who); r["roc_auc_per_fold"] = per_fold; r["epochs"] = o.epochs
+    (out / "results.json").write_text(json.dumps(r, indent=2))
+    np.save(out / "predictions.npy", p)
+    plots(y, p, out)
+    print(json.dumps(r, indent=2))
+    if o.save_model:
+        fit(x, y, np.arange(len(y)), o.epochs, SEED).save(out / "breast_cancer_vgg16.keras")
+
+
+if __name__ == "__main__":
+    main()

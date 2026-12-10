@@ -1,273 +1,85 @@
-# 🩺 Breast Cancer Detection with Enhanced Interpretability Using VGGNet-16 and Grad-CAM
+# Breast Cancer Detection with VGG16 and Grad-CAM
 
+A deep learning project that sorts breast tissue photos into **benign** or **malignant**, and shows which part of the photo led to the answer.
 
-![Python](https://img.shields.io/badge/Python-3.7%2B-blue)
-![TensorFlow](https://img.shields.io/badge/TensorFlow-2.x-orange)
-![License](https://img.shields.io/badge/License-MIT-green)
+> A student project for learning. It is not a medical tool and must not be used for diagnosis.
 
-> **Final Year B.Tech Project**  
-> Deep Learning Approach for Automated Medical Image Analysis using **VGG16 Transfer Learning**, **Grad-CAM Visualization**, and a **GUI Interface**.
+## Results
 
----
+Every photo was tested by a model that had **never seen that patient** (5-fold cross-validation, 1,820 photos, 81 patients, BreakHis 400X).
 
-## 🌟 Project Overview
+| | First version | Now | Guessing |
+|---|---:|---:|---:|
+| ROC AUC | 0.54 | **0.89** | 0.50 |
+| PR AUC | 0.69 | **0.93** | 0.68 |
+| Accuracy per photo | not recorded | **83%** | 68% |
+| Malignant photos found | not recorded | **85%** | |
+| Benign photos right | not recorded | **79%** | |
+| Patients right (average of their photos) | not recorded | **72 of 81** | |
 
-This project implements an advanced deep learning solution for automated classification of breast cancer histopathological images into **Benign** or **Malignant** categories using the **BreakHis dataset**.
+ROC AUC changes between groups of patients: 0.84, 0.96, 0.89, 0.91, 0.88. With only 81 patients, expect results to move that much on new data. The first version was measured on a different split, so compare the two columns as a rough guide.
 
-Key Features:
-- ✅ **Transfer Learning** with **VGG16** (ImageNet pre-trained)
-- ✅ **Grad-CAM** for visual explanations of predictions
-- ✅ **Interactive GUI** built with Tkinter
-- ✅ Comprehensive evaluation: ROC, PR curves, confusion matrix, misclassification analysis
+It still makes mistakes: 183 of 1232 malignant photos were called benign.
 
----
+| ROC curve | Precision and recall |
+|---|---|
+| ![ROC curve](roc_curve.png) | ![Precision and recall](precision_recall_curve.png) |
 
-## 📚 Dataset
+![Predicted probabilities](probability_distribution.png)
 
-### 🔗 [BreakHis Breast Cancer Histopathological Dataset](https://www.kaggle.com/datasets/waseemalastal/breakhis-breast-cancer-histopathological-dataset)
+## Where the model looked
 
-- **Type**: Binary Classification (Benign vs. Malignant)
-- **Magnification**: trained on the 400X images (resized to 224×224 RGB)
-- **Source**: BreakHis, Spanhol et al., 2016
-- **Data Split**: 80% Training, 20% Validation
-- **Class Balancing**: Automatic class weights to handle imbalance
+Photos of patients the model never saw in training. Each group has two right answers and one mistake, picked at random.
 
-### Preprocessing
-- Resized to 224×224 for VGG16 compatibility
-- Normalized to [0, 1]
-- Augmentation: Rotation, flip, zoom, shift
-- Batch size: 32
+![Grad-CAM examples](gradcam_examples.png)
 
----
+## What was wrong, and how it was fixed
 
-## 🏗️ Model Architecture
+| Problem in the first version | Fix |
+|---|---|
+| Photos of one patient could be in both training and testing | Split by patient |
+| Images were scaled to 0-1, not the way VGG16 expects | VGG16's own `preprocess_input` |
+| All of VGG16 was frozen | The last block is trained too |
+| 13 million new weights for 1,820 photos | A small head with average pooling |
+| Learning was too slow (SGD, 0.0001) | Adam with a falling learning rate |
+| The app read colours in the wrong order (BGR) | RGB everywhere, one shared loading function |
 
-### 🧠 Transfer Learning with VGG16
-- **Base Model**: VGG16 (pre-trained on ImageNet, **frozen layers**)
-- **Custom Head**:
-  - Flatten
-  - Dense (512) → ReLU
-  - BatchNorm + Dropout (0.5)
-  - Dense (256) → ReLU
-  - BatchNorm + Dropout (0.3)
-  - Output: 1 neuron, Sigmoid activation (binary)
+**The heat map found one more.** After these fixes the score was already 0.90. But 52% of the Grad-CAM heat sat on the top strip of the photos, even when a photo was turned upside down. VGG16 pads images with zeros, and the model was reading that empty border. Its outer cells are now cut off, so it has to use the tissue. The score stayed almost the same (0.89), and the top strip's share fell to 29%. The heat still leans towards the outer parts, so read these maps as a rough guide, not as proof.
 
-### ⚙️ Training Configuration
-| Parameter         | Value                     |
-|------------------|---------------------------|
-| Optimizer        | SGD (momentum=0.9)        |
-| Learning Rate    | 1e-4                      |
-| Loss             | Binary Crossentropy       |
-| Epochs           | 50                        |
-| Callbacks        | EarlyStopping, ReduceLROnPlateau |
-| Metrics          | Accuracy, Precision, Recall, F1-score, ROC-AUC, PR-AUC |
+## Run it
 
----
-
-## 📊 Model Performance
-
-| Metric             | Score       |
-|--------------------|-------------|
-| **ROC AUC**        | 0.54        |
-| **PR AUC**         | 0.69        |
-| **Class weights**  | Balanced    |
-
-**These results are weak, and close to guessing.** A ROC AUC of 0.50 is random. About 69% of the validation images are malignant, so a random model would also score a PR AUC of about 0.69.
-
-### Known issues
-
-- Images are scaled by 1/255 instead of using VGG16's own `preprocess_input`.
-- The train/validation split follows file order. It should be split by patient.
-- The GUI loads images as BGR, while training uses RGB.
-- All VGG16 layers are frozen. Fine-tuning the last block may help.
-
-This is a learning project. It is not a medical tool and must not be used for diagnosis.
-
----
-
-### 📈 Results & Visualizations
-
-## Output Image: uploading an image
-![Output Image: uploading an image](https://github.com/user-attachments/assets/51c63409-373f-412e-b72e-b01c3e9c8389)
-
-## Output Image: Malignant
-![Output Image: Malignant](https://github.com/user-attachments/assets/a39a6a0a-009f-44e0-bc5b-52bee4fce81c)
-
-## Output Image: Benign
-![Output Image: Benign](https://github.com/user-attachments/assets/6c095464-c2d4-420d-9fb1-9993fb748dfa)
-
----
-### 📊 Probability Distribution
-![Probability Distribution](probability_distribution.png)
-
-> Distribution of predicted probabilities for benign and malignant classes.
-
----
-
-### 📉 ROC Curve
-![ROC Curve](roc_curve.png)
-
-> ROC AUC = 0.54, only slightly better than guessing.
-
----
-
-### 📐 Precision-Recall Curve
-![Precision-Recall Curve](precision_recall_curve.png)
-
-> PR AUC = 0.69, about the same as the share of malignant images.
-
----
-
-## 🛠️ Installation & Usage
-
-### 1. Clone the Repository
 ```bash
 git clone https://github.com/satish812/Breast-Cancer-Detection.git
 cd Breast-Cancer-Detection
+pip install -r requirements.txt
 ```
 
-### 2. Install the Packages
-```bash
-pip install tensorflow opencv-python scikit-learn matplotlib seaborn pillow
-```
+Get the [BreakHis dataset](https://www.kaggle.com/datasets/waseemalastal/breakhis-breast-cancer-histopathological-dataset) and point to its 400X folder:
 
-### 3. Download Dataset
-1. Visit: [BreakHis Dataset on Kaggle](https://www.kaggle.com/datasets/waseemalastal/breakhis-breast-cancer-histopathological-dataset)
-2. Extract to: `dataset_cancer_v1/classificacao_binaria/400X/`
-   ```
-   dataset_cancer_v1/
-   └── classificacao_binaria/
-       └── 400X/
-           ├── benign/
-           └── malignant/
-   ```
-
-### 4. Train the Model
 ```bash
-python train.py
-```
-> Model saved as: `enhanced_breast_cancer_model.h5`
-
-### 5. Launch GUI Application
-```bash
+python train.py --data path/to/classificacao_binaria/400X --save-model
 python main2.py
 ```
-- Click **"Select Image"**
-- View prediction and **Grad-CAM heatmap** highlighting suspicious regions
 
----
+The first command repeats the test above, writes `results.json` and the charts, then trains the model used by the app. It took about 15 minutes on a laptop RTX 3050. The second opens the app: pick a photo, see the answer and the heat map.
 
-## 📁 Project Structure
+It uses Keras 3. These results were made with the PyTorch backend (`KERAS_BACKEND=torch`).
 
-```
-breast-cancer-classification/
-│
-├── train.py                          # Training script with evaluation
-├── main2.py                         # GUI application with Grad-CAM
-├── enhanced_breast_cancer_model.h5  # Trained model weights
-│
-├── dataset_cancer_v1/
-│   └── classificacao_binaria/
-│       └── 400X/
-│           ├── benign/
-│           └── malignant/
-│
-├── output_plots/
-│   ├── roc_curve.png
-│   ├── precision_recall_curve.png
-│   ├── probability_distribution.png
-│   └── misclassified_samples.png
-│
-└── README.md                        # This file
-```
+## Files
 
----
+| File | What it does |
+|---|---|
+| `train.py` | Loads the photos, splits by patient, trains, tests and draws the charts |
+| `gradcam.py` | Prediction and heat map for one photo |
+| `main2.py` | Desktop app |
+| `results.json` | The numbers in this README |
 
-## 🌈 Features & Capabilities
+## Paper
 
-### 🔧 Core Features
-- **Transfer Learning**: VGG16-based model with custom classifier
-- **Data Augmentation**: Rotation, flip, zoom, shift
-- **Class Balancing**: Automatic weight adjustment
-- **Advanced Callbacks**: Early stopping, LR reduction, restoring the best weights
+The related paper, *Breast Cancer Detection with Enhanced Interpretability Using VGGNet-19 and Grad-CAM*, is published by Springer (ICMSLE 2025): [doi.org/10.1007/978-981-96-7059-8_40](https://doi.org/10.1007/978-981-96-7059-8_40). This repository uses VGG16 and its own test, so its numbers are separate from the paper's.
 
-### 👁️ Visualization & Analysis
-- **Grad-CAM**: Visualize model attention on tissue regions
-- **Performance Plots**: ROC, PR, confusion matrix, probability distributions
-- **Interactive GUI**: Easy-to-use interface for real-time predictions
+Dataset: Spanhol et al., *A Dataset for Breast Cancer Histopathological Image Classification*, IEEE TBME, 2016.
 
----
+## Author
 
-## 💡 Technical Implementation
-
-### Model Training Pipeline (Key Snippets)
-```python
-# Data Generator with Augmentation
-train_datagen = ImageDataGenerator(
-    rescale=1./255,
-    validation_split=0.2,
-    rotation_range=20,
-    width_shift_range=0.2,
-    height_shift_range=0.2,
-    shear_range=0.2,
-    zoom_range=0.2,
-    horizontal_flip=True,
-    fill_mode='nearest'
-)
-
-# VGG16 Base (Frozen)
-base_model = VGG16(weights="imagenet", include_top=False, input_shape=(224, 224, 3))
-for layer in base_model.layers:
-    layer.trainable = False
-```
-
-### Grad-CAM Function
-```python
-def grad_cam(model, image_path, last_conv_layer_name="block5_conv3"):
-    """
-    Generate Grad-CAM visualization for model interpretability
-    """
-    grad_model = Model([model.inputs], 
-                      [model.get_layer(last_conv_layer_name).output, model.output])
-    with tf.GradientTape() as tape:
-        conv_outputs, predictions = grad_model(img_array)
-        loss = predictions[:, class_index]
-    grads = tape.gradient(loss, conv_outputs)
-    pooled_grads = tf.reduce_mean(grads, axis=(0, 1, 2))
-    heatmap = tf.reduce_mean(tf.multiply(pooled_grads, conv_outputs), axis=-1)
-    return heatmap, superimposed_image
-```
-
----
-
-## 🚀 Future Improvements
-
-### 🧠 Model Enhancements
-- **Ensemble Methods**: Combine VGG16, ResNet, EfficientNet
-- **Fine-tuning**: Gradually unfreeze and train deeper layers
-- **Advanced Architectures**: Try DenseNet, Vision Transformers
-- **Multi-class**: Classify cancer subtypes (e.g., DCIS, LCIS)
-
-### 💻 System Upgrades
-- **Web App**: Deploy using Flask/FastAPI
-- **Explainability**: Add LIME or SHAP for deeper insights
-- **Cloud Integration**: Run inference on cloud platforms
-
----
-
-## 🎓 Project Conclusion
-
-This project demonstrates a complete deep learning pipeline for **medical image classification**, combining:
-- Transfer learning
-- Model interpretability (Grad-CAM)
-- User-friendly GUI
-- Evaluation with ROC, PR and misclassified samples
-
-It is a student project for learning purposes.
-
----
-
-## 📬 Contact
-
-**Author**: Oleti Satish Varma, with three teammates (SRKR Engineering College, B.Tech CSBS)
-**GitHub**: [@satish812](https://github.com/satish812)
+Oleti Satish Varma, [@satish812](https://github.com/satish812). Started as a B.Tech final-year team project at SRKR Engineering College.
